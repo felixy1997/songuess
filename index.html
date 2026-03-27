@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>婚禮猜歌詞 🎶</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 首頁 -->
+    <div id="screen-home" class="screen active">
+      <div class="hero">
+        <h1>🎵 猜歌詞大挑戰 🎵</h1>
+        <p class="subtitle">歡迎來到婚禮猜歌詞遊戲！</p>
+        <div class="home-buttons">
+          <button class="btn btn-primary" onclick="startGame()">🎤 開始遊戲</button>
+          <button class="btn btn-secondary" onclick="showScreen('screen-setup')">⚙️ 設定歌曲</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 設定頁 -->
+    <div id="screen-setup" class="screen">
+      <div class="container">
+        <h2>設定歌曲清單</h2>
+        <div class="setup-form">
+          <div class="form-group">
+            <label>歌曲名稱</label>
+            <input type="text" id="input-title" placeholder="例：小幸運">
+          </div>
+          <div class="form-group">
+            <label>YouTube 網址</label>
+            <input type="text" id="input-url" placeholder="https://www.youtube.com/watch?v=...">
+          </div>
+          <div class="form-group">
+            <label>歌詞（用 ___ 標記填空處）</label>
+            <textarea id="input-lyrics" rows="6" placeholder="我聽見雨滴落在___上&#10;每個人都在___嗎&#10;用 ___ 標記要填空的詞"></textarea>
+          </div>
+          <div class="form-group">
+            <label>填空答案（用逗號分隔，依序填寫）</label>
+            <input type="text" id="input-answers" placeholder="青青草原,奔跑">
+          </div>
+          <button class="btn btn-primary" onclick="addSong()">➕ 新增歌曲</button>
+        </div>
+
+        <h3>目前歌曲清單</h3>
+        <div id="song-list"></div>
+
+        <div class="setup-actions">
+          <button class="btn btn-secondary" onclick="loadDemo()">📋 載入範例歌曲</button>
+          <button class="btn btn-secondary" onclick="exportSongs()">💾 匯出清單</button>
+          <button class="btn btn-secondary" onclick="importSongsPrompt()">📂 匯入清單</button>
+          <button class="btn btn-primary" onclick="showScreen('screen-home')">✅ 完成設定</button>
+        </div>
+        <input type="file" id="import-file" accept=".json" style="display:none" onchange="importSongs(event)">
+      </div>
+    </div>
+
+    <!-- 遊戲頁 -->
+    <div id="screen-game" class="screen">
+      <div class="game-header">
+        <span id="game-progress">第 1 / 5 首</span>
+        <span id="game-score">得分：0</span>
+      </div>
+
+      <div class="game-content">
+        <h2 id="game-song-title"></h2>
+
+        <div class="video-wrapper">
+          <div id="youtube-player"></div>
+        </div>
+
+        <div class="lyrics-section">
+          <div id="lyrics-display"></div>
+        </div>
+
+        <div class="game-actions">
+          <button class="btn btn-primary" id="btn-check" onclick="checkAnswers()">✅ 確認答案</button>
+          <button class="btn btn-primary" id="btn-next" onclick="nextSong()" style="display:none">▶️ 下一首</button>
+          <button class="btn btn-secondary" id="btn-reveal" onclick="revealAnswers()">👀 顯示答案</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 結算頁 -->
+    <div id="screen-result" class="screen">
+      <div class="hero">
+        <h1>🎉 遊戲結束！</h1>
+        <p class="final-score">最終得分：<span id="final-score">0</span></p>
+        <p class="final-total">共 <span id="final-total">0</span> 個填空</p>
+        <div class="result-message" id="result-message"></div>
+        <div class="home-buttons">
+          <button class="btn btn-primary" onclick="startGame()">🔄 再玩一次</button>
+          <button class="btn btn-secondary" onclick="showScreen('screen-home')">🏠 回首頁</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="songs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

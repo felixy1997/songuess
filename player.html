@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>猜歌詞 - 加入遊戲</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="player-body">
+  <div id="app">
+
+    <!-- 加入頁 -->
+    <div id="screen-join" class="screen active">
+      <div class="hero">
+        <h1>猜歌詞大挑戰</h1>
+        <p class="subtitle">輸入你的暱稱加入遊戲！</p>
+        <div class="join-form">
+          <input type="text" id="input-name" placeholder="你的暱稱" maxlength="20" autocomplete="off">
+          <button class="btn btn-primary btn-large" onclick="joinGame()">加入遊戲</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 等待頁 -->
+    <div id="screen-waiting" class="screen">
+      <div class="hero">
+        <h1 id="waiting-title">等待遊戲開始...</h1>
+        <div class="waiting-animation">
+          <span></span><span></span><span></span>
+        </div>
+        <p class="subtitle" id="waiting-msg">主持人正在準備中</p>
+      </div>
+    </div>
+
+    <!-- 答題頁 -->
+    <div id="screen-answer" class="screen">
+      <div class="container player-container">
+        <div class="player-header">
+          <span id="answer-progress">第 1 / 5 首</span>
+          <span id="answer-score">得分：0</span>
+        </div>
+        <h2 id="answer-song-title" class="player-song-title"></h2>
+        <div class="player-lyrics" id="answer-lyrics"></div>
+        <button class="btn btn-primary btn-large btn-submit" id="btn-submit" onclick="submitAnswers()">提交答案</button>
+      </div>
+    </div>
+
+    <!-- 結果頁 -->
+    <div id="screen-result" class="screen">
+      <div class="container player-container">
+        <h2 id="result-title">本輪結果</h2>
+        <div id="result-blanks" class="result-blanks"></div>
+        <div class="result-summary">
+          <div class="result-song-score">本首得分：<span id="result-song-score">0</span></div>
+          <div class="result-total-score">累計得分：<span id="result-total-score">0</span></div>
+          <div class="result-rank">目前排名：<span id="result-rank">-</span></div>
+          <div class="result-speed-bonus" id="result-speed-bonus" style="display:none">速度加分 +1</div>
+        </div>
+        <h3>排行榜</h3>
+        <div id="result-leaderboard" class="leaderboard-list player-leaderboard"></div>
+      </div>
+    </div>
+
+    <!-- 最終結果 -->
+    <div id="screen-final" class="screen">
+      <div class="hero">
+        <h1>遊戲結束！</h1>
+        <div class="final-my-rank">
+          你的最終排名：<span id="final-my-rank">-</span>
+        </div>
+        <div class="final-my-score">
+          總得分：<span id="final-my-score">0</span>
+        </div>
+        <div id="final-leaderboard" class="leaderboard-list player-leaderboard"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="player.js"></script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>猜歌詞 - 主持人</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+</head>
+<body>
+  <div id="app">
+
+    <!-- 設定頁 -->
+    <div id="screen-setup" class="screen active">
+      <div class="container">
+        <h2>設定歌曲清單</h2>
+        <div class="setup-form">
+          <div class="form-group">
+            <label>歌曲名稱</label>
+            <input type="text" id="input-title" placeholder="例：小幸運">
+          </div>
+          <div class="form-group">
+            <label>YouTube 網址</label>
+            <input type="text" id="input-url" placeholder="https://www.youtube.com/watch?v=...">
+          </div>
+          <div class="form-group">
+            <label>歌詞（每行一句，用 ___ 標記填空處）</label>
+            <textarea id="input-lyrics" rows="6" placeholder="我聽見雨滴落在___上&#10;每個人都在___嗎&#10;用 ___ 標記要填空的詞"></textarea>
+          </div>
+          <div class="form-group">
+            <label>填空答案（用逗號分隔，依序填寫）</label>
+            <input type="text" id="input-answers" placeholder="青青草原,奔跑">
+          </div>
+          <button class="btn btn-primary" onclick="addSong()">新增歌曲</button>
+        </div>
+
+        <h3>目前歌曲清單</h3>
+        <div id="song-list"></div>
+
+        <div class="setup-actions">
+          <button class="btn btn-secondary" onclick="loadDemo()">載入範例歌曲</button>
+          <button class="btn btn-secondary" onclick="exportSongs()">匯出清單</button>
+          <button class="btn btn-secondary" onclick="importSongsPrompt()">匯入清單</button>
+          <button class="btn btn-primary btn-large" onclick="startMultiplayer()">開始多人遊戲</button>
+        </div>
+        <input type="file" id="import-file" accept=".json" style="display:none" onchange="importSongs(event)">
+      </div>
+    </div>
+
+    <!-- 校準頁 -->
+    <div id="screen-calibrate" class="screen">
+      <div class="container">
+        <h2 id="calibrate-title">校準時間戳</h2>
+        <p class="calibrate-hint">播放影片，聽到每行歌詞開始唱時點擊該行的「標記」按鈕</p>
+
+        <div class="video-wrapper" id="calibrate-video-wrapper">
+          <div id="calibrate-player"></div>
+        </div>
+
+        <div class="calibrate-controls">
+          <button class="btn btn-secondary" onclick="calibratePlay()">播放</button>
+          <button class="btn btn-secondary" onclick="calibratePause()">暫停</button>
+          <button class="btn btn-secondary" onclick="calibrateRestart()">從頭</button>
+          <span class="calibrate-time" id="calibrate-time">0:00.0</span>
+        </div>
+
+        <div id="calibrate-lines" class="calibrate-lines"></div>
+
+        <div class="setup-actions">
+          <button class="btn btn-primary" onclick="saveCalibration()">儲存時間戳</button>
+          <button class="btn btn-secondary" onclick="cancelCalibration()">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 大廳 -->
+    <div id="screen-lobby" class="screen">
+      <div class="hero">
+        <h1>掃描 QR Code 加入遊戲</h1>
+        <div class="qr-container">
+          <canvas id="qr-canvas"></canvas>
+          <p class="qr-url" id="qr-url"></p>
+        </div>
+        <div class="player-count">
+          已加入：<span id="lobby-count">0</span> 人
+        </div>
+        <div id="lobby-players" class="lobby-players"></div>
+        <button class="btn btn-primary btn-large" onclick="hostStartGame()">開始遊戲</button>
+      </div>
+    </div>
+
+    <!-- 遊戲頁 -->
+    <div id="screen-game" class="screen">
+      <div class="game-header">
+        <span id="game-progress">第 1 / 5 首</span>
+        <span id="game-answered">已作答：0 / 0 人</span>
+      </div>
+
+      <div class="game-content">
+        <h2 id="game-song-title"></h2>
+
+        <div class="video-wrapper">
+          <div id="youtube-player"></div>
+        </div>
+
+        <div class="lyrics-section">
+          <div id="lyrics-display"></div>
+        </div>
+
+        <div class="game-actions" id="game-actions">
+          <button class="btn btn-primary btn-large" id="btn-reveal-line" onclick="hostRevealLine()" style="display:none">揭曉答案</button>
+          <button class="btn btn-primary btn-large" id="btn-resume" onclick="hostResume()" style="display:none">繼續播放</button>
+          <button class="btn btn-primary btn-large" id="btn-next-song" onclick="hostNext()" style="display:none">下一首</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 排行榜 (between songs) -->
+    <div id="screen-leaderboard" class="screen">
+      <div class="container">
+        <h2 id="leaderboard-title">排行榜</h2>
+        <div id="leaderboard-list" class="leaderboard-list"></div>
+        <div class="game-actions">
+          <button class="btn btn-primary btn-large" id="lb-btn-next" onclick="hostNext()">下一首</button>
+          <button class="btn btn-secondary" id="lb-btn-restart" onclick="hostReset()" style="display:none">重新開始</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 最終結果 -->
+    <div id="screen-final" class="screen">
+      <div class="hero">
+        <h1>遊戲結束！</h1>
+        <div class="final-winner" id="final-winner"></div>
+        <div id="final-leaderboard" class="leaderboard-list"></div>
+        <button class="btn btn-primary" onclick="hostReset()">再玩一次</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="songs.js"></script>
+  <script src="host.js"></script>
+</body>
+</html>
