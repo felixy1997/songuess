@@ -3,9 +3,13 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
+const games = require('./games');
 
 // --- Config ---
 const PORT = 3000;
+const ROOM_TIMEOUT_MS = 2 * 60 * 60 * 1000; // 2 hours
+const ROOM_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // exclude O, I, L
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // --- MIME types ---
 const MIME = {
@@ -18,10 +22,24 @@ const MIME = {
   '.svg': 'image/svg+xml',
 };
 
-// --- HTTP static file server ---
+// --- HTTP server ---
 const server = http.createServer((req, res) => {
-  let filePath = req.url === '/' ? '/index.html' : req.url.split('?')[0];
-  filePath = path.join(__dirname, filePath);
+  const urlPath = req.url.split('?')[0];
+
+  // API: list available games
+  if (urlPath === '/api/games') {
+    const gameList = [];
+    for (const [id, game] of games) {
+      gameList.push({ id, name: game.name, description: game.description });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(gameList));
+    return;
+  }
+
+  // Static files from public/
+  let filePath = urlPath === '/' ? '/index.html' : urlPath;
+  filePath = path.join(PUBLIC_DIR, filePath);
   const ext = path.extname(filePath);
   const contentType = MIME[ext] || 'application/octet-stream';
   fs.readFile(filePath, (err, data) => {
@@ -31,118 +49,102 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// --- Game State ---
-const state = {
-  songs: [],
-  currentSongIndex: -1,
-  phase: 'lobby',         // lobby | playing | line_blank | line_revealed | finished
-  currentLineIndex: -1,   // which lyric line we're on for blanking
-  players: new Map(),      // playerId -> player object
-  hostWs: null,
-  lineSubmitCount: 0,
-};
+// --- Room Management ---
+const rooms = new Map();
 
 function genId() { return crypto.randomBytes(4).toString('hex'); }
 
-function getConnectedPlayerCount() {
-  let c = 0;
-  state.players.forEach(p => { if (p.connected) c++; });
-  return c;
-}
-
-function getAllPlayerCount() { return state.players.size; }
-
-function computeLeaderboard() {
-  const rankings = [];
-  state.players.forEach((p, id) => {
-    rankings.push({ name: p.name, score: p.totalScore, id });
-  });
-  rankings.sort((a, b) => b.score - a.score);
-  rankings.forEach((r, i) => { r.rank = i + 1; });
-  return rankings;
+function generateRoomCode() {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+      code += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
+    }
+    if (!rooms.has(code)) return code;
+  }
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
+  }
+  return code;
 }
 
 function send(ws, msg) {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
 }
 
-function broadcastToPlayers(msg) {
-  state.players.forEach(p => send(p.ws, msg));
+// Room object — the interface exposed to game plugins
+function createRoom(roomCode, hostWs, gameModule, config) {
+  const room = {
+    code: roomCode,
+    hostWs,
+    gameType: gameModule.id,
+    gameModule,
+    gameState: gameModule.createState(config),
+    phase: 'lobby',
+    players: new Map(),
+    createdAt: Date.now(),
+    lastActivity: Date.now(),
+
+    // --- Platform utilities for game plugins ---
+    send(ws, msg) {
+      send(ws, msg);
+    },
+
+    broadcast(msg) {
+      room.players.forEach(p => send(p.ws, msg));
+    },
+
+    getConnectedPlayerCount() {
+      let c = 0;
+      room.players.forEach(p => { if (p.connected) c++; });
+      return c;
+    },
+
+    computeLeaderboard() {
+      const rankings = [];
+      room.players.forEach((p, id) => {
+        rankings.push({ name: p.name, score: p.totalScore, id });
+      });
+      rankings.sort((a, b) => b.score - a.score);
+      rankings.forEach((r, i) => { r.rank = i + 1; });
+      return rankings;
+    },
+
+    isAlive() {
+      return rooms.has(roomCode);
+    },
+  };
+
+  rooms.set(roomCode, room);
+  return room;
 }
 
-// --- Get blanks info for a specific line ---
-function getLineBlankInfo(songIndex, lineIndex) {
-  const song = state.songs[songIndex];
-  const lines = song.lyrics.split('\n');
-  const line = lines[lineIndex];
+function destroyRoom(roomCode) {
+  const room = rooms.get(roomCode);
+  if (!room) return;
+  room.players.forEach(p => {
+    if (p.ws && p.ws.readyState === 1) {
+      send(p.ws, { type: 's:roomClosed', message: '房間已關閉' });
+      p.ws.close();
+    }
+  });
+  rooms.delete(roomCode);
+}
 
-  // Count blanks in previous lines to get answer offset
-  let answerOffset = 0;
-  for (let i = 0; i < lineIndex; i++) {
-    answerOffset += (lines[i].match(/___/g) || []).length;
+function touchRoom(room) {
+  room.lastActivity = Date.now();
+}
+
+// Cleanup stale rooms every 10 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms) {
+    if (now - room.lastActivity > ROOM_TIMEOUT_MS) {
+      destroyRoom(code);
+    }
   }
-  const blankCount = (line.match(/___/g) || []).length;
-  const answers = song.answers.slice(answerOffset, answerOffset + blankCount);
-
-  return { line, blankCount, answerOffset, answers };
-}
-
-// --- Score a single line for all players ---
-function scoreCurrentLine() {
-  const song = state.songs[state.currentSongIndex];
-  const lineIndex = state.currentLineIndex;
-  const { blankCount, answerOffset, answers } = getLineBlankInfo(state.currentSongIndex, lineIndex);
-
-  // Speed bonus: first 25% to submit
-  const submissions = [];
-  state.players.forEach((p, id) => {
-    if (p.lineAnswers) submissions.push({ id, order: p.lineSubmitOrder || Infinity });
-  });
-  submissions.sort((a, b) => a.order - b.order);
-  const speedBonusCount = Math.ceil(submissions.length * 0.25);
-  const speedBonusIds = new Set(submissions.slice(0, speedBonusCount).map(s => s.id));
-
-  state.players.forEach((p, id) => {
-    const userAnswers = p.lineAnswers || [];
-    let lineScore = 0;
-    const blanks = [];
-
-    answers.forEach((correct, i) => {
-      const userAns = (userAnswers[i] || '').trim();
-      const isCorrect = userAns.toLowerCase() === correct.toLowerCase();
-      if (isCorrect) lineScore++;
-      blanks.push({ correct: isCorrect, userAnswer: userAns, correctAnswer: correct });
-    });
-
-    // Speed bonus
-    const hasSpeedBonus = speedBonusIds.has(id) && lineScore > 0;
-    if (hasSpeedBonus) lineScore += 1;
-
-    p.totalScore += lineScore;
-    p.songScore = (p.songScore || 0) + lineScore;
-
-    const rankings = computeLeaderboard();
-    const myRank = rankings.findIndex(r => r.id === id) + 1;
-
-    send(p.ws, {
-      type: 's:lineResult',
-      lineIndex,
-      blanks,
-      lineScore,
-      songScore: p.songScore,
-      totalScore: p.totalScore,
-      rank: myRank,
-      totalPlayers: getAllPlayerCount(),
-      hasSpeedBonus,
-    });
-
-    // Reset line answers
-    p.lineAnswers = null;
-    p.lineSubmitOrder = 0;
-  });
-
-  state.lineSubmitCount = 0;
-}
+}, 10 * 60 * 1000);
 
 // --- WebSocket Server ---
 const wss = new WebSocketServer({ server });
@@ -157,6 +159,12 @@ const heartbeat = setInterval(() => {
 }, 30000);
 wss.on('close', () => clearInterval(heartbeat));
 
+// Game-specific message prefixes that the platform routes to game plugins
+const GAME_HOST_MESSAGES = new Set([
+  'host:start', 'host:reset',
+]);
+const GAME_PLAYER_MESSAGES = new Set();
+
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -165,247 +173,147 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
 
+    // --- Platform messages ---
     switch (msg.type) {
 
-      // === Host messages ===
-      case 'host:init': {
-        state.hostWs = ws;
-        ws._role = 'host';
-        if (msg.songs) state.songs = msg.songs;
-        state.phase = 'lobby';
-        state.currentSongIndex = -1;
-        state.currentLineIndex = -1;
-        state.players.forEach(p => {
-          p.totalScore = 0; p.songScore = 0;
-          p.lineAnswers = null; p.lineSubmitOrder = 0;
-        });
-        state.lineSubmitCount = 0;
-        send(ws, { type: 's:hostOk', playerCount: getConnectedPlayerCount() });
-        broadcastToPlayers({ type: 's:phase', phase: 'lobby' });
-        break;
-      }
-
-      case 'host:start': {
-        if (state.songs.length === 0) break;
-        state.currentSongIndex = 0;
-        state.phase = 'playing';
-
-        // Reset song scores
-        state.players.forEach(p => { p.songScore = 0; });
-
-        const song = state.songs[0];
-        broadcastToPlayers({
-          type: 's:songStart',
-          index: 0,
-          total: state.songs.length,
-          title: song.title,
-        });
-        send(state.hostWs, {
-          type: 's:phase', phase: 'playing', songIndex: 0,
-        });
-        break;
-      }
-
-      case 'host:pausedOnLine': {
-        state.phase = 'line_blank';
-        state.currentLineIndex = msg.lineIndex;
-        state.lineSubmitCount = 0;
-
-        const { line, blankCount } = getLineBlankInfo(state.currentSongIndex, msg.lineIndex);
-
-        // Reset line answers for all players
-        state.players.forEach(p => { p.lineAnswers = null; p.lineSubmitOrder = 0; });
-
-        broadcastToPlayers({
-          type: 's:blank',
-          lineIndex: msg.lineIndex,
-          lyricLine: line,
-          blankCount,
-        });
-
-        send(state.hostWs, {
-          type: 's:answersIn',
-          answeredCount: 0,
-          totalPlayers: getConnectedPlayerCount(),
-        });
-        break;
-      }
-
-      case 'host:revealLine': {
-        state.phase = 'line_revealed';
-        scoreCurrentLine();
-
-        const { answers } = getLineBlankInfo(state.currentSongIndex, msg.lineIndex);
-        send(state.hostWs, {
-          type: 's:lineRevealed',
-          lineIndex: msg.lineIndex,
-          answers,
-        });
-        break;
-      }
-
-      case 'host:resume': {
-        state.phase = 'playing';
-        broadcastToPlayers({ type: 's:resume' });
-        break;
-      }
-
-      case 'host:next': {
-        // Show song leaderboard first, then move to next song
-        const isLast = state.currentSongIndex >= state.songs.length - 1;
-        const rankings = computeLeaderboard();
-
-        if (isLast) {
-          state.phase = 'finished';
-          send(state.hostWs, { type: 's:gameOver', rankings: rankings.slice(0, 20) });
-          broadcastToPlayers({ type: 's:gameOver', rankings: rankings.slice(0, 20) });
-        } else {
-          // Send leaderboard to host
-          send(state.hostWs, {
-            type: 's:songLeaderboard',
-            rankings: rankings.slice(0, 20),
-            isLast: false,
-          });
-          broadcastToPlayers({ type: 's:leaderboard', rankings: rankings.slice(0, 10) });
-
-          // Advance to next song
-          state.currentSongIndex++;
-          state.phase = 'playing';
-          state.currentLineIndex = -1;
-          state.lineSubmitCount = 0;
-          state.players.forEach(p => { p.songScore = 0; });
-
-          const song = state.songs[state.currentSongIndex];
-
-          // Delay sending next song to let leaderboard show
-          setTimeout(() => {
-            broadcastToPlayers({
-              type: 's:songStart',
-              index: state.currentSongIndex,
-              total: state.songs.length,
-              title: song.title,
-            });
-            send(state.hostWs, {
-              type: 's:phase', phase: 'playing', songIndex: state.currentSongIndex,
-            });
-          }, 3000);
+      case 'host:createRoom': {
+        const gameId = msg.gameType || 'song-guess';
+        const gameModule = games.get(gameId);
+        if (!gameModule) {
+          send(ws, { type: 's:error', message: '找不到此遊戲類型' });
+          break;
         }
-        break;
-      }
-
-      case 'host:reset': {
-        state.phase = 'lobby';
-        state.currentSongIndex = -1;
-        state.currentLineIndex = -1;
-        state.players.forEach(p => {
-          p.totalScore = 0; p.songScore = 0;
-          p.lineAnswers = null; p.lineSubmitOrder = 0;
+        const roomCode = generateRoomCode();
+        const room = createRoom(roomCode, ws, gameModule, msg);
+        ws._role = 'host';
+        ws._roomCode = roomCode;
+        send(ws, {
+          type: 's:roomCreated',
+          roomCode,
+          playerCount: 0,
+          gameType: gameId,
+          hostScripts: gameModule.hostScripts || [],
         });
-        state.lineSubmitCount = 0;
-        broadcastToPlayers({ type: 's:phase', phase: 'lobby' });
-        send(state.hostWs, { type: 's:hostOk', playerCount: getConnectedPlayerCount() });
-        break;
+        return; // handled
       }
 
-      // === Player messages ===
+      case 'host:rejoin': {
+        const code = (msg.roomCode || '').toUpperCase().trim();
+        const room = rooms.get(code);
+        if (!room) {
+          send(ws, { type: 's:error', message: '房間已關閉' });
+          break;
+        }
+        room.hostWs = ws;
+        ws._role = 'host';
+        ws._roomCode = code;
+        touchRoom(room);
+        send(ws, {
+          type: 's:roomCreated',
+          roomCode: code,
+          playerCount: room.getConnectedPlayerCount(),
+          gameType: room.gameType,
+          hostScripts: room.gameModule.hostScripts || [],
+        });
+        return;
+      }
+
       case 'player:join': {
+        const roomCode = (msg.roomCode || '').toUpperCase().trim();
+        const room = rooms.get(roomCode);
+        if (!room) {
+          send(ws, { type: 's:error', message: '找不到此房間，請確認房間代碼' });
+          return;
+        }
+        touchRoom(room);
+
         const name = (msg.name || '').trim().slice(0, 20);
-        if (!name) { send(ws, { type: 's:error', message: '請輸入暱稱' }); break; }
+        if (!name) { send(ws, { type: 's:error', message: '請輸入暱稱' }); return; }
 
         const playerId = genId();
         ws._role = 'player';
         ws._playerId = playerId;
-        state.players.set(playerId, {
+        ws._roomCode = roomCode;
+        room.players.set(playerId, {
           name, ws,
           lineAnswers: null, lineSubmitOrder: 0,
           songScore: 0, totalScore: 0, connected: true,
         });
-        send(ws, { type: 's:joined', playerId, name });
-        send(state.hostWs, {
-          type: 's:playerJoined', name, playerCount: getConnectedPlayerCount(),
+        send(ws, {
+          type: 's:joined', playerId, name, roomCode,
+          gameType: room.gameType,
+          playerScripts: room.gameModule.playerScripts || [],
+        });
+        send(room.hostWs, {
+          type: 's:playerJoined', name, playerCount: room.getConnectedPlayerCount(),
         });
 
-        // If game in progress, send current state
-        if (state.phase === 'line_blank' && state.currentLineIndex >= 0) {
-          const { line, blankCount } = getLineBlankInfo(state.currentSongIndex, state.currentLineIndex);
-          send(ws, {
-            type: 's:blank',
-            lineIndex: state.currentLineIndex,
-            lyricLine: line,
-            blankCount,
-          });
-        } else if (state.phase === 'playing' && state.currentSongIndex >= 0) {
-          const song = state.songs[state.currentSongIndex];
-          send(ws, {
-            type: 's:songStart',
-            index: state.currentSongIndex,
-            total: state.songs.length,
-            title: song.title,
-          });
-        }
-        break;
+        // Let game plugin send current state to new player
+        room.gameModule.onPlayerJoin(room, playerId);
+        return;
       }
 
       case 'player:rejoin': {
+        const roomCode = (msg.roomCode || '').toUpperCase().trim();
+        const room = rooms.get(roomCode);
+        if (!room) {
+          send(ws, { type: 's:error', message: '房間已關閉，請重新加入' });
+          return;
+        }
+        touchRoom(room);
+
         const pid = msg.playerId;
-        const player = state.players.get(pid);
+        const player = room.players.get(pid);
         if (!player) {
           send(ws, { type: 's:error', message: '找不到玩家，請重新加入' });
-          break;
+          return;
         }
         player.ws = ws;
         player.connected = true;
         ws._role = 'player';
         ws._playerId = pid;
-        send(ws, { type: 's:joined', playerId: pid, name: player.name });
-        send(state.hostWs, {
-          type: 's:playerJoined', name: player.name, playerCount: getConnectedPlayerCount(),
+        ws._roomCode = roomCode;
+        send(ws, {
+          type: 's:joined', playerId: pid, name: player.name, roomCode,
+          gameType: room.gameType,
+          playerScripts: room.gameModule.playerScripts || [],
+        });
+        send(room.hostWs, {
+          type: 's:playerJoined', name: player.name, playerCount: room.getConnectedPlayerCount(),
         });
 
-        // Send current state
-        if (state.phase === 'line_blank' && state.currentLineIndex >= 0) {
-          const { line, blankCount } = getLineBlankInfo(state.currentSongIndex, state.currentLineIndex);
-          send(ws, { type: 's:blank', lineIndex: state.currentLineIndex, lyricLine: line, blankCount });
-        } else if (state.phase === 'playing' && state.currentSongIndex >= 0) {
-          const song = state.songs[state.currentSongIndex];
-          send(ws, { type: 's:songStart', index: state.currentSongIndex, total: state.songs.length, title: song.title });
-        } else if (state.phase === 'finished') {
-          send(ws, { type: 's:gameOver', rankings: computeLeaderboard().slice(0, 20) });
-        }
-        break;
+        room.gameModule.onPlayerJoin(room, pid);
+        return;
       }
+    }
 
-      case 'player:lineAnswer': {
-        if (state.phase !== 'line_blank') break;
-        const pid = ws._playerId;
-        const player = state.players.get(pid);
-        if (!player || player.lineAnswers) break; // already submitted
+    // --- Route to game plugin ---
+    const room = ws._roomCode ? rooms.get(ws._roomCode) : null;
+    if (room) {
+      // Verify host messages come from actual host
+      if (msg.type.startsWith('host:') && room.hostWs !== ws) return;
+      // Verify player messages come from actual player
+      if (msg.type.startsWith('player:') && ws._role !== 'player') return;
 
-        player.lineAnswers = msg.answers || [];
-        state.lineSubmitCount++;
-        player.lineSubmitOrder = state.lineSubmitCount;
-
-        send(ws, { type: 's:submitted' });
-        send(state.hostWs, {
-          type: 's:answersIn',
-          answeredCount: state.lineSubmitCount,
-          totalPlayers: getConnectedPlayerCount(),
-        });
-        break;
-      }
+      touchRoom(room);
+      room.gameModule.handleMessage(room, ws, msg);
     }
   });
 
   ws.on('close', () => {
-    if (ws._role === 'host') {
-      state.hostWs = null;
-    } else if (ws._role === 'player' && ws._playerId) {
-      const player = state.players.get(ws._playerId);
+    const roomCode = ws._roomCode;
+    const room = roomCode ? rooms.get(roomCode) : null;
+
+    if (ws._role === 'host' && room) {
+      room.hostWs = null;
+    } else if (ws._role === 'player' && ws._playerId && room) {
+      const player = room.players.get(ws._playerId);
       if (player) {
         player.connected = false;
-        send(state.hostWs, {
-          type: 's:playerLeft', name: player.name, playerCount: getConnectedPlayerCount(),
+        send(room.hostWs, {
+          type: 's:playerLeft', name: player.name, playerCount: room.getConnectedPlayerCount(),
         });
+        room.gameModule.onPlayerLeave(room, ws._playerId);
       }
     }
   });
@@ -420,8 +328,8 @@ server.listen(PORT, '0.0.0.0', () => {
       if (cfg.family === 'IPv4' && !cfg.internal) { lanIp = cfg.address; break; }
     }
   }
-  console.log(`\n🎵 Songuess 婚禮猜歌詞遊戲`);
+  console.log(`\n🎵 Songuess 聚會遊戲平台`);
   console.log(`   主持人頁面: http://${lanIp}:${PORT}/host.html`);
   console.log(`   來賓頁面:   http://${lanIp}:${PORT}/player.html`);
-  console.log(`   單機版:     http://${lanIp}:${PORT}/index.html\n`);
+  console.log(`   可用遊戲:   ${[...games.values()].map(g => g.name).join(', ')}\n`);
 });

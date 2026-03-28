@@ -3,15 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>猜歌詞 - 主持人</title>
+  <title>Songuess - 主持人</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
 </head>
 <body>
   <div id="app">
 
-    <!-- 設定頁 -->
-    <div id="screen-setup" class="screen active">
+    <!-- 遊戲選擇頁 -->
+    <div id="screen-select" class="screen active">
+      <div class="hero">
+        <h1>Songuess</h1>
+        <p class="subtitle">選擇遊戲類型</p>
+        <div id="game-list" class="game-list">
+          <p>載入中...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 設定頁 (game-specific, managed by game module) -->
+    <div id="screen-setup" class="screen">
       <div class="container">
         <h2>設定歌曲清單</h2>
         <div class="setup-form">
@@ -41,7 +52,7 @@
           <button class="btn btn-secondary" onclick="loadDemo()">載入範例歌曲</button>
           <button class="btn btn-secondary" onclick="exportSongs()">匯出清單</button>
           <button class="btn btn-secondary" onclick="importSongsPrompt()">匯入清單</button>
-          <button class="btn btn-primary btn-large" onclick="startMultiplayer()">開始多人遊戲</button>
+          <button class="btn btn-primary btn-large" onclick="startSongGuessMultiplayer()">開始多人遊戲</button>
         </div>
         <input type="file" id="import-file" accept=".json" style="display:none" onchange="importSongs(event)">
       </div>
@@ -73,10 +84,71 @@
       </div>
     </div>
 
+    <!-- 搶答問答設定頁 -->
+    <div id="screen-trivia-setup" class="screen">
+      <div class="container">
+        <h2>設定問答題目</h2>
+        <div class="setup-form">
+          <div class="form-group">
+            <label>題目</label>
+            <input type="text" id="trivia-question-text" placeholder="例：台灣最高的山是哪座？">
+          </div>
+          <div class="form-group trivia-options-form">
+            <label>選項</label>
+            <div class="trivia-option-input"><span class="trivia-label-a">A</span><input type="text" id="trivia-opt-a" placeholder="選項 A"></div>
+            <div class="trivia-option-input"><span class="trivia-label-b">B</span><input type="text" id="trivia-opt-b" placeholder="選項 B"></div>
+            <div class="trivia-option-input"><span class="trivia-label-c">C</span><input type="text" id="trivia-opt-c" placeholder="選項 C"></div>
+            <div class="trivia-option-input"><span class="trivia-label-d">D</span><input type="text" id="trivia-opt-d" placeholder="選項 D"></div>
+          </div>
+          <div class="form-group">
+            <label>正確答案</label>
+            <select id="trivia-correct">
+              <option value="0">A</option>
+              <option value="1">B</option>
+              <option value="2">C</option>
+              <option value="3">D</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="addQuestion()">新增題目</button>
+        </div>
+
+        <h3>目前題目清單</h3>
+        <div id="trivia-question-list"></div>
+
+        <div class="setup-actions">
+          <button class="btn btn-secondary" onclick="loadTriviaDemo()">載入範例題目</button>
+          <button class="btn btn-secondary" onclick="exportTrivia()">匯出題目</button>
+          <button class="btn btn-secondary" onclick="importTriviaPrompt()">匯入題目</button>
+          <button class="btn btn-primary btn-large" onclick="startTriviaMultiplayer()">開始多人遊戲</button>
+        </div>
+        <input type="file" id="trivia-import-file" accept=".json" style="display:none" onchange="importTrivia(event)">
+      </div>
+    </div>
+
+    <!-- 搶答問答遊戲頁 -->
+    <div id="screen-trivia-game" class="screen">
+      <div class="game-header">
+        <span id="trivia-progress">第 1 / 5 題</span>
+        <span id="trivia-answered">已作答：0 / 0 人</span>
+      </div>
+      <div class="game-content">
+        <h2 id="trivia-question-display" class="trivia-question-text"></h2>
+        <div id="trivia-options-display" class="trivia-options-host"></div>
+        <div id="trivia-distribution" class="trivia-distribution" style="display:none"></div>
+        <div class="game-actions">
+          <button class="btn btn-primary btn-large" id="btn-trivia-reveal" onclick="triviaReveal()">揭曉答案</button>
+          <button class="btn btn-primary btn-large" id="btn-trivia-next" onclick="triviaNext()" style="display:none">下一題</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 大廳 -->
     <div id="screen-lobby" class="screen">
       <div class="hero">
         <h1>掃描 QR Code 加入遊戲</h1>
+        <div class="room-code-display">
+          房間代碼：<span id="lobby-room-code" class="room-code-value"></span>
+        </div>
         <div class="qr-container">
           <canvas id="qr-canvas"></canvas>
           <p class="qr-url" id="qr-url"></p>
@@ -138,7 +210,8 @@
     </div>
   </div>
 
-  <script src="songs.js"></script>
+  <!-- Platform scripts (game-specific scripts loaded dynamically) -->
+  <script src="platform.js"></script>
   <script src="host.js"></script>
 </body>
 </html>

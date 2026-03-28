@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>猜歌詞 - 加入遊戲</title>
+  <title>Songuess - 加入遊戲</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="player-body">
@@ -13,8 +13,11 @@
     <div id="screen-join" class="screen active">
       <div class="hero">
         <h1>猜歌詞大挑戰</h1>
-        <p class="subtitle">輸入你的暱稱加入遊戲！</p>
+        <p class="subtitle">輸入房間代碼和暱稱加入遊戲！</p>
         <div class="join-form">
+          <div id="room-input-group">
+            <input type="text" id="input-room" class="room-code-input" placeholder="房間代碼" maxlength="5" autocomplete="off" autocapitalize="characters">
+          </div>
           <input type="text" id="input-name" placeholder="你的暱稱" maxlength="20" autocomplete="off">
           <button class="btn btn-primary btn-large" onclick="joinGame()">加入遊戲</button>
         </div>
@@ -76,6 +79,8 @@
     </div>
   </div>
 
+  <!-- Platform scripts (game-specific scripts loaded dynamically) -->
+  <script src="platform.js"></script>
   <script src="player.js"></script>
 </body>
 </html>
